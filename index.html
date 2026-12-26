@@ -1,0 +1,105 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#101827">
+  <title>DKT with MST | Private Chat</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <div class="app">
+
+    <!-- LOGIN SCREEN -->
+    <section id="loginScreen" class="login-screen">
+      <div class="login-card">
+        <div class="logo">D<span>K</span>T</div>
+
+        <h1>DKT with MST</h1>
+        <p>Your Private Communication Space</p>
+
+        <form id="loginForm">
+          <label>Username</label>
+          <input
+            type="text"
+            id="username"
+            placeholder="Enter username"
+            autocomplete="username"
+            required
+          >
+
+          <label>Password</label>
+          <input
+            type="password"
+            id="password"
+            placeholder="Enter password"
+            autocomplete="current-password"
+            required
+          >
+
+          <button type="submit" id="loginBtn">
+            LOGIN
+          </button>
+        </form>
+
+        <p id="loginError" class="error"></p>
+        <small>Private access • Only 2 users</small>
+      </div>
+    </section>
+
+    <!-- CHAT SCREEN -->
+    <section id="chatScreen" class="chat-screen" hidden>
+
+      <header class="chat-header">
+        <div>
+          <h2>DKT with MST</h2>
+          <p id="onlineStatus">Connecting...</p>
+        </div>
+
+        <div class="call-buttons">
+          <button id="audioCallBtn" title="Audio Call">☎</button>
+          <button id="videoCallBtn" title="Video Call">▣</button>
+          <button id="logoutBtn" title="Logout">↪</button>
+        </div>
+      </header>
+
+      <div id="messages" class="messages">
+        <p class="empty-chat">Your private conversation starts here.</p>
+      </div>
+
+      <div id="callScreen" class="call-screen" hidden>
+        <video id="remoteVideo" autoplay playsinline></video>
+        <video id="localVideo" autoplay muted playsinline></video>
+        <p id="callStatus">Calling...</p>
+        <button id="endCallBtn">End Call</button>
+      </div>
+
+      <div class="attachment-buttons">
+        <label for="photoInput">📷 Photo</label>
+        <input type="file" id="photoInput" accept="image/*" hidden>
+
+        <label for="videoInput">🎬 Video</label>
+        <input type="file" id="videoInput" accept="video/*" hidden>
+
+        <button id="voiceBtn">🎙 Voice</button>
+      </div>
+
+      <form id="messageForm" class="message-form">
+        <input
+          type="text"
+          id="messageInput"
+          placeholder="Write a private message..."
+          autocomplete="off"
+        >
+        <button type="submit" id="sendBtn">➤</button>
+      </form>
+
+    </section>
+
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
