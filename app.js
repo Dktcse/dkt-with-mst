@@ -107,20 +107,22 @@ function showMessage(key, m, myUid) {
   time.textContent = " " + new Date(m.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   box.append(time);
   $("messages").append(box);
-  bubbles.set(key, { box, time, mine: m.uid === myUid, media: !!(m.audio || m.video) });
+  bubbles.set(key, { box, time, mine: m.uid === myUid, media: !!(m.locked || m.audio || m.video) });
   showSeen(key, m);
   $("messages").scrollTop = $("messages").scrollHeight;
   observer.observe(box);
 }
 
-onAuthStateChanged(auth, user => {
+onAuthStateChanged(auth, async user => {
   listeners.forEach(stop => stop());
   listeners = [];
   [...bubbles.keys()].forEach(removeBubble);
   $("messages").innerHTML = '<p class="empty-chat">Your private conversation starts here.</p>';
   $("loginScreen").hidden = !!user;
   $("chatScreen").hidden = !user;
+  secretKey = null;
   if (!user) return;
+  if (!await unlock(user)) return;
 
   const myPresence = ref(db, "presence/" + user.uid);
   const otherUid = UIDS.find(id => id !== user.uid);
@@ -134,10 +136,10 @@ onAuthStateChanged(auth, user => {
       $("onlineStatus").textContent = snap.val() ? "Online" : "Offline";
     }),
     onChildAdded(query(ref(db, "messages"), limitToLast(100)),
-      snap => showMessage(snap.key, snap.val(), user.uid),
+      snap => inOrder(async () => showMessage(snap.key, await openMessage(snap.val()), user.uid)),
       err => alert("Chat load nahi hui: " + err.message)),
-    onChildChanged(query(ref(db, "messages"), limitToLast(100)), snap => showSeen(snap.key, snap.val())),
-    onChildRemoved(query(ref(db, "messages"), limitToLast(100)), snap => removeBubble(snap.key)),
+    onChildChanged(query(ref(db, "messages"), limitToLast(100)), snap => inOrder(() => showSeen(snap.key, snap.val()))),
+    onChildRemoved(query(ref(db, "messages"), limitToLast(100)), snap => inOrder(() => removeBubble(snap.key))),
     onValue(callRef(), snap => handleCall(snap.val()))
   );
 });
@@ -147,7 +149,7 @@ $("messageForm").addEventListener("submit", e => {
   const text = $("messageInput").value.trim();
   if (!text || !auth.currentUser) return;
   $("messageInput").value = "";
-  push(ref(db, "messages"), { uid: auth.currentUser.uid, text, time: serverTimestamp() })
+  sendSecure({ text })
     .catch(err => alert("Message nahi gaya: " + err.message));
 });
 
@@ -164,7 +166,7 @@ const toDataUrl = blob => new Promise((resolve, reject) => {
 async function sendMedia(key, blob) {
   if (blob.size > 3 * 1024 * 1024) return alert("File 3 MB se chhoti honi chahiye.");
   try {
-    await push(ref(db, "messages"), { uid: auth.currentUser.uid, [key]: await toDataUrl(blob), time: serverTimestamp() });
+    await sendSecure({ [key]: await toDataUrl(blob) });
   } catch (err) {
     alert("Nahi gaya: " + err.message);
   }
@@ -325,8 +327,80 @@ $("photoInput").addEventListener("change", async e => {
     canvas.height = Math.round(bitmap.height * scale);
     canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     const image = canvas.toDataURL("image/jpeg", 0.7);
-    await push(ref(db, "messages"), { uid: auth.currentUser.uid, image, time: serverTimestamp() });
+    await sendSecure({ image });
   } catch (err) {
     alert("Photo nahi gayi: " + err.message);
   }
 });
+
+// ---------- End-to-end encryption ----------
+// Secret code sirf phone ki memory mein rehta hai, Firebase par kabhi nahi jaata
+var secretKey = null;
+var queue = Promise.resolve();
+
+function inOrder(task) {
+  queue = queue.then(task).catch(console.warn);
+}
+
+function toBase64(bytes) {
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
+  return btoa(text);
+}
+const fromBase64 = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
+
+async function makeKey(code) {
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(code), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey(
+    { name: "PBKDF2", salt: new TextEncoder().encode("dkt-with-mst"), iterations: 310000, hash: "SHA-256" },
+    base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+}
+
+async function encrypt(data, key) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const bytes = new TextEncoder().encode(JSON.stringify(data));
+  const enc = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, bytes);
+  return { iv: toBase64(iv), enc: toBase64(new Uint8Array(enc)) };
+}
+
+async function decrypt(box, key) {
+  const bytes = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromBase64(box.iv) }, key, fromBase64(box.enc));
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+
+async function sendSecure(data) {
+  if (!secretKey) throw new Error("Pehle secret code daaliye (page reload karein).");
+  await push(ref(db, "messages"), { uid: auth.currentUser.uid, time: serverTimestamp(), ...await encrypt(data, secretKey) });
+}
+
+async function openMessage(m) {
+  if (!m.enc) return m; // purane bina encryption wale message
+  try {
+    return { ...m, ...await decrypt(m, secretKey), uid: m.uid, time: m.time };
+  } catch {
+    return { uid: m.uid, time: m.time, text: "🔒 Ye message khul nahi paya", locked: true };
+  }
+}
+
+// Galat code par dobara poochhta hai
+async function unlock(user) {
+  while (auth.currentUser?.uid === user.uid) {
+    const code = prompt("Secret code daaliye (dono phones par same, kam se kam 8 akshar)");
+    if (code === null) break;
+    if (code.length < 8) continue;
+    try {
+      const key = await makeKey(code);
+      const saved = (await get(ref(db, "keycheck"))).val();
+      if (saved) await decrypt(saved, key);
+      else await set(ref(db, "keycheck"), await encrypt("ok", key));
+      if (auth.currentUser?.uid !== user.uid) return false;
+      secretKey = key;
+      return true;
+    } catch (err) {
+      alert(err.name === "OperationError" ? "Secret code galat hai." : "Error: " + err.message);
+      if (err.name !== "OperationError") break;
+    }
+  }
+  if (auth.currentUser?.uid === user.uid) await signOut(auth);
+  return false;
+}
